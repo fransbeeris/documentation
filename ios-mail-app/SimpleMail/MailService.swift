@@ -32,6 +32,10 @@ struct MailService {
         return MIME.extractBody(raw)
     }
 
+    func move(uid: Int, from mailbox: String, to destination: String) async throws {
+        try await withIMAP { try await $0.move(uid: uid, from: mailbox, to: destination) }
+    }
+
     /// Opens and logs in, runs `work`, then always logs out.
     private func withIMAP<T>(_ work: (IMAPClient) async throws -> T) async throws -> T {
         let client = try await IMAPClient.open(account, password: password)
@@ -275,6 +279,19 @@ final class IMAPClient {
                                   seen: line.text.contains("\\Seen"))
         }
         .sorted { $0.uid > $1.uid }
+    }
+
+    /// Moves one message to another folder. Uses MOVE where the server has it; otherwise
+    /// copies, marks the original deleted and expunges only that message.
+    func move(uid: Int, from mailbox: String, to destination: String) async throws {
+        try await command("SELECT \(Self.quoted(mailbox))")
+        do {
+            try await command("UID MOVE \(uid) \(Self.quoted(destination))")
+        } catch {
+            try await command("UID COPY \(uid) \(Self.quoted(destination))")
+            try await command("UID STORE \(uid) +FLAGS.SILENT (\\Deleted)")
+            _ = try? await command("UID EXPUNGE \(uid)")
+        }
     }
 
     /// The full raw message. Uses BODY[] (not PEEK) so the server marks it as read.

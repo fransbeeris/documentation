@@ -6,6 +6,7 @@ A bare-bones iPhone/iPad mail app written in SwiftUI. It can:
 - list the newest 50 messages in any folder, with unread dots and pull to refresh
 - open a message (plain text, or HTML when that's all there is)
 - reply
+- move a message to Trash: swipe left on it in a list, or tap the trash button while reading it
 - write and send new messages
 
 It connects straight to your provider over IMAP (reading) and SMTP (sending), using only Apple frameworks: no third-party libraries and no server in between. Your password stays in the iOS Keychain on the device.
@@ -36,7 +37,7 @@ For iCloud, if signing in with your full address fails, put just the part before
 
 ## Known limits (on purpose, to keep it basic)
 
-- One account; you can browse every folder, but there's no search, delete or move
+- One account; you can browse every folder and move mail to Trash, but there's no search, permanent delete or moving to other folders
 - No attachments (incoming attachments are skipped; you can't attach files)
 - Sent mail is not copied to your Sent folder. Gmail does this automatically; iCloud does not.
 - Outlook.com / Microsoft 365 are not supported: they require OAuth sign-in instead of passwords.

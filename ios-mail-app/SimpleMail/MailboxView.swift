@@ -14,6 +14,15 @@ struct MailboxView: View {
             NavigationLink(value: message) {
                 MessageRow(message: message, showRecipient: folder.kind.showsRecipient)
             }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                if folder.kind != .trash {
+                    Button(role: .destructive) {
+                        Task { await store.moveToTrash(message) }
+                    } label: {
+                        Label("Trash", systemImage: "trash")
+                    }
+                }
+            }
         }
         .listStyle(.plain)
         .overlay {

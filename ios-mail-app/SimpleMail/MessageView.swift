@@ -5,6 +5,8 @@ import WebKit
 struct MessageView: View {
     let summary: MessageSummary
     @Environment(MailStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var isMoving = false
     @State private var content: MessageBody?
     @State private var loadError: String?
     @State private var replyDraft: Draft?
@@ -48,7 +50,21 @@ struct MessageView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .bottomBar) {
+                if summary.mailbox != store.trashFolder?.path {
+                    Button {
+                        Task {
+                            isMoving = true
+                            if await store.moveToTrash(summary) { dismiss() }
+                            isMoving = false
+                        }
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .disabled(isMoving)
+                    .accessibilityLabel("Move to Trash")
+                }
+                Spacer()
                 Button {
                     replyDraft = Draft.reply(to: summary, quoting: content?.quotable)
                 } label: {

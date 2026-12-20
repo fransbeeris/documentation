@@ -132,4 +132,34 @@ final class MailStore {
     func send(_ draft: Draft) async throws {
         try await service().send(draft)
     }
+
+    /// The server's Trash folder ("Trash", "Deleted Messages", "[Gmail]/Trash", ...).
+    var trashFolder: MailFolder? {
+        folders.first { $0.kind == .trash && $0.selectable }
+    }
+
+    /// Moves a message to Trash. It leaves the list right away and comes back if the move fails.
+    /// Returns whether it moved.
+    @discardableResult
+    func moveToTrash(_ message: MessageSummary) async -> Bool {
+        let original = messagesByFolder[message.mailbox]
+        messagesByFolder[message.mailbox]?.removeAll { $0.uid == message.uid }
+
+        if trashFolder == nil { await refreshFolders() }
+        guard let trash = trashFolder, trash.path != message.mailbox else {
+            messagesByFolder[message.mailbox] = original
+            if trashFolder == nil { errorMessage = "No Trash folder was found on the server." }
+            return false
+        }
+
+        do {
+            try await service().move(uid: message.uid, from: message.mailbox, to: trash.path)
+            messagesByFolder[trash.path] = nil // reload Trash next time it's opened
+            return true
+        } catch {
+            messagesByFolder[message.mailbox] = original
+            errorMessage = "Couldn't move to Trash. \(error.localizedDescription)"
+            return false
+        }
+    }
 }
