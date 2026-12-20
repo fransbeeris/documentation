@@ -4,6 +4,8 @@ import Observation
 /// One row in the inbox.
 struct MessageSummary: Identifiable, Hashable {
     let uid: Int
+    /// The folder this message lives in.
+    let mailbox: String
     let from: String
     let to: String
     let subject: String
@@ -11,12 +13,13 @@ struct MessageSummary: Identifiable, Hashable {
     let messageID: String?
     var isSeen: Bool
 
-    var id: Int { uid }
+    var id: String { "\(mailbox)/\(uid)" }
     var senderName: String { MIME.displayName(from: from) }
     var senderAddress: String { MIME.address(from: from) }
 
-    init(uid: Int, headers: [String: String], seen: Bool) {
+    init(uid: Int, mailbox: String, headers: [String: String], seen: Bool) {
         self.uid = uid
+        self.mailbox = mailbox
         from = MIME.decodeHeader(headers["from"] ?? "")
         to = MIME.decodeHeader(headers["to"] ?? "")
         let decodedSubject = MIME.decodeHeader(headers["subject"] ?? "")
@@ -60,8 +63,12 @@ struct Draft: Identifiable {
 @Observable
 final class MailStore {
     private(set) var account: Account? = Account.load()
-    var messages: [MessageSummary] = []
-    var isLoading = false
+    /// The folder tree, flattened depth-first.
+    var folders: [MailFolder] = []
+    /// Loaded messages, keyed by folder path. A missing key means "not loaded yet".
+    var messagesByFolder: [String: [MessageSummary]] = [:]
+    var loadingFolders: Set<String> = []
+    var isLoadingFolderList = false
     var errorMessage: String?
 
     var hasPassword: Bool { Keychain.load() != nil }
@@ -76,32 +83,48 @@ final class MailStore {
         account.save()
         if !password.isEmpty { Keychain.save(password) }
         self.account = account
-        messages = []
-        Task { await refresh() }
+        folders = []
+        messagesByFolder = [:]
+        Task {
+            await refresh(folder: MailFolder.inbox.path)
+            await refreshFolders()
+        }
     }
 
     func signOut() {
         Account.remove()
         Keychain.delete()
         account = nil
-        messages = []
+        folders = []
+        messagesByFolder = [:]
     }
 
-    func refresh() async {
-        guard !isLoading else { return }
-        isLoading = true
-        defer { isLoading = false }
+    func refreshFolders() async {
+        guard !isLoadingFolderList else { return }
+        isLoadingFolderList = true
+        defer { isLoadingFolderList = false }
         do {
-            messages = try await service().fetchInbox()
+            folders = FolderTree.build(try await service().fetchFolders())
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func refresh(folder path: String) async {
+        guard !loadingFolders.contains(path) else { return }
+        loadingFolders.insert(path)
+        defer { loadingFolders.remove(path) }
+        do {
+            messagesByFolder[path] = try await service().fetchMessages(in: path)
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
     func loadBody(for message: MessageSummary) async throws -> MessageBody {
-        let body = try await service().fetchBody(uid: message.uid)
-        if let index = messages.firstIndex(where: { $0.uid == message.uid }) {
-            messages[index].isSeen = true
+        let body = try await service().fetchBody(uid: message.uid, mailbox: message.mailbox)
+        if let index = messagesByFolder[message.mailbox]?.firstIndex(where: { $0.uid == message.uid }) {
+            messagesByFolder[message.mailbox]?[index].isSeen = true
         }
         return body
     }

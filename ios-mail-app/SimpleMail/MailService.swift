@@ -19,24 +19,26 @@ struct MailService {
     let account: Account
     let password: String
 
-    func fetchInbox(limit: Int = 50) async throws -> [MessageSummary] {
-        let client = try await IMAPClient.open(account, password: password)
-        do {
-            let messages = try await client.fetchRecent(limit: limit)
-            await client.logout()
-            return messages
-        } catch {
-            await client.logout()
-            throw error
-        }
+    func fetchFolders() async throws -> [ListedFolder] {
+        try await withIMAP { try await $0.listFolders() }
     }
 
-    func fetchBody(uid: Int) async throws -> MessageBody {
+    func fetchMessages(in mailbox: String, limit: Int = 50) async throws -> [MessageSummary] {
+        try await withIMAP { try await $0.fetchRecent(mailbox: mailbox, limit: limit) }
+    }
+
+    func fetchBody(uid: Int, mailbox: String) async throws -> MessageBody {
+        let raw = try await withIMAP { try await $0.fetchRaw(uid: uid, mailbox: mailbox) }
+        return MIME.extractBody(raw)
+    }
+
+    /// Opens and logs in, runs `work`, then always logs out.
+    private func withIMAP<T>(_ work: (IMAPClient) async throws -> T) async throws -> T {
         let client = try await IMAPClient.open(account, password: password)
         do {
-            let raw = try await client.fetchRaw(uid: uid)
+            let result = try await work(client)
             await client.logout()
-            return MIME.extractBody(raw)
+            return result
         } catch {
             await client.logout()
             throw error
@@ -189,9 +191,70 @@ final class IMAPClient {
         conn.close()
     }
 
-    /// Headers and flags of the newest `limit` messages in the inbox, newest first.
-    func fetchRecent(limit: Int) async throws -> [MessageSummary] {
-        let selectLines = try await command("SELECT INBOX")
+    /// Every folder on the server, as reported by LIST.
+    func listFolders() async throws -> [ListedFolder] {
+        try await command("LIST \"\" \"*\"").compactMap(Self.parseList)
+    }
+
+    /// Parses `* LIST (\HasNoChildren \Sent) "/" "Sent Messages"`. The name may also be
+    /// an unquoted atom (INBOX) or a {n} literal.
+    private static func parseList(_ line: IMAPLine) -> ListedFolder? {
+        guard line.text.uppercased().hasPrefix("* LIST ") else { return nil }
+        var rest = line.text.dropFirst(7)
+        guard rest.first == "(", let close = rest.firstIndex(of: ")") else { return nil }
+        let flags = Set(rest[rest.index(after: rest.startIndex)..<close]
+            .split(separator: " ").map { $0.lowercased() })
+        rest = rest[rest.index(after: close)...].drop(while: { $0 == " " })
+
+        let delimiter: String?
+        if rest.uppercased().hasPrefix("NIL") {
+            delimiter = nil
+            rest = rest.dropFirst(3)
+        } else if let parsed = readQuoted(rest) {
+            delimiter = parsed.value
+            rest = parsed.rest
+        } else {
+            return nil
+        }
+        rest = rest.drop(while: { $0 == " " })
+
+        let path: String
+        if let literal = line.literals.first {
+            path = MIME.latin1(literal)
+        } else if let parsed = readQuoted(rest) {
+            path = parsed.value
+        } else {
+            path = rest.trimmed
+        }
+        guard !path.isEmpty else { return nil }
+        return ListedFolder(path: path, delimiter: delimiter, flags: flags)
+    }
+
+    private static func readQuoted(_ text: Substring) -> (value: String, rest: Substring)? {
+        guard text.first == "\"" else { return nil }
+        var value = ""
+        var escaped = false
+        var i = text.index(after: text.startIndex)
+        while i < text.endIndex {
+            let ch = text[i]
+            if escaped {
+                value.append(ch)
+                escaped = false
+            } else if ch == "\\" {
+                escaped = true
+            } else if ch == "\"" {
+                return (value, text[text.index(after: i)...])
+            } else {
+                value.append(ch)
+            }
+            i = text.index(after: i)
+        }
+        return nil
+    }
+
+    /// Headers and flags of the newest `limit` messages in a folder, newest first.
+    func fetchRecent(mailbox: String, limit: Int) async throws -> [MessageSummary] {
+        let selectLines = try await command("SELECT \(Self.quoted(mailbox))")
         let exists = selectLines.compactMap { line -> Int? in
             let parts = line.text.split(separator: " ")
             guard parts.count >= 3, parts[2].uppercased() == "EXISTS" else { return nil }
@@ -208,15 +271,15 @@ final class IMAPClient {
                   let uid = Self.uid(in: line.text),
                   let raw = line.literals.first else { return nil }
             let headerText = String(data: raw, encoding: .utf8) ?? MIME.latin1(raw)
-            return MessageSummary(uid: uid, headers: MIME.parseHeaders(headerText),
+            return MessageSummary(uid: uid, mailbox: mailbox, headers: MIME.parseHeaders(headerText),
                                   seen: line.text.contains("\\Seen"))
         }
         .sorted { $0.uid > $1.uid }
     }
 
     /// The full raw message. Uses BODY[] (not PEEK) so the server marks it as read.
-    func fetchRaw(uid: Int) async throws -> Data {
-        try await command("SELECT INBOX")
+    func fetchRaw(uid: Int, mailbox: String) async throws -> Data {
+        try await command("SELECT \(Self.quoted(mailbox))")
         let lines = try await command("UID FETCH \(uid) BODY[]")
         guard let raw = lines.first(where: { $0.text.contains("FETCH") && !$0.literals.isEmpty })?.literals.first else {
             throw MailError.server("Message not found.")

@@ -2,7 +2,8 @@
 
 A bare-bones iPhone/iPad mail app written in SwiftUI. It can:
 
-- show your inbox (the newest 50 messages, with unread dots, pull to refresh)
+- show all your mail folders as a tree (Inbox, Drafts, Sent, Archive, Junk, Trash, then your own folders and subfolders, which you can collapse)
+- list the newest 50 messages in any folder, with unread dots and pull to refresh
 - open a message (plain text, or HTML when that's all there is)
 - reply
 - write and send new messages
@@ -35,7 +36,7 @@ For iCloud, if signing in with your full address fails, put just the part before
 
 ## Known limits (on purpose, to keep it basic)
 
-- One account, inbox only (no folders, search, delete or move)
+- One account; you can browse every folder, but there's no search, delete or move
 - No attachments (incoming attachments are skipped; you can't attach files)
 - Sent mail is not copied to your Sent folder. Gmail does this automatically; iCloud does not.
 - Outlook.com / Microsoft 365 are not supported: they require OAuth sign-in instead of passwords.
@@ -44,8 +45,10 @@ For iCloud, if signing in with your full address fails, put just the part before
 
 | File | What it does |
 |---|---|
-| `SimpleMailApp.swift` | App entry point; shows setup or the inbox |
-| `InboxView.swift` | Message list |
+| `SimpleMailApp.swift` | App entry point; shows setup, or Mailboxes opened at the Inbox |
+| `FoldersView.swift` | Mailboxes screen: the folder tree |
+| `MailboxView.swift` | Message list for one folder |
+| `MailFolder.swift` | Turning the server's folder list into a sorted tree |
 | `MessageView.swift` | Reading a message, plus the HTML viewer |
 | `ComposeView.swift` | New message / reply |
 | `SettingsView.swift` | Account setup |

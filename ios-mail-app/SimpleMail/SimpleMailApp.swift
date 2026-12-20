@@ -21,7 +21,7 @@ struct RootView: View {
                 SettingsView(isOnboarding: true)
             }
         } else {
-            InboxView()
+            MailRootView()
         }
     }
 }
